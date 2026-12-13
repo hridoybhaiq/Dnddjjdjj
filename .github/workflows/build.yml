@@ -1,63 +1,13 @@
-
-name: Extract Rebuild and Sign DeepTest APK
-
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '*.zip'
-      - '.github/workflows/build.yml'
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Extract Uploaded ZIP
+      - name: Install Android Build Tools
         run: |
-          mkdir -p extracted output
+          sudo apt-get update
+          sudo apt-get install -y zipalign apksigner
 
-          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP file not found!"
-            exit 1
-          fi
-
-          unzip -o "$ZIP_FILE" -d extracted
-
-      - name: Find Original APK
+      - name: Align APK
         run: |
-          APK=$(find extracted -type f -name 'DeepTest_realme_5i.apk' | head -n 1)
-
-          if [ -z "$APK" ]; then
-            echo "DeepTest APK not found!"
-            exit 1
-          fi
-
-          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
-
-      - name: Install APKTool
-        run: |
-          curl -fL -o apktool.jar \
-            https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.11.1.jar
-
-      - name: Decode APK
-        run: |
-          java -jar apktool.jar d -f "$APK_PATH" -o decoded
-
-      - name: Rebuild APK
-        run: |
-          java -jar apktool.jar b decoded -o output/DeepTest-unsigned.apk
+          zipalign -f -v 4 \
+            output/DeepTest-unsigned.apk \
+            output/DeepTest-aligned.apk
 
       - name: Sign APK
         run: |
@@ -69,20 +19,14 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=DeepTest Build, O=Local, C=BD"
 
-          jarsigner \
-            -keystore output/build-key.jks \
-            -storepass android123 \
-            -keypass android123 \
-            -sigalg SHA256withRSA \
-            -digestalg SHA-256 \
-            -signedjar output/DeepTest-signed.apk \
-            output/DeepTest-unsigned.apk buildkey
+          apksigner sign \
+            --ks output/build-key.jks \
+            --ks-key-alias buildkey \
+            --ks-pass pass:android123 \
+            --key-pass pass:android123 \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out output/DeepTest-signed.apk \
+            output/DeepTest-aligned.apk
 
-          jarsigner -verify output/DeepTest-signed.apk
-
-      - name: Upload Final APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: DeepTest-signed-APK
-          path: output/DeepTest-signed.apk
-          if-no-files-found: error
+          apksigner verify --verbose output/DeepTest-signed.apk
