@@ -1,5 +1,5 @@
 
-name: DeepTest Full Rebuild and Sign
+name: DeepTest Rebuild and Sign
 
 on:
   workflow_dispatch:
@@ -15,6 +15,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -25,40 +28,56 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android Build Tools
+      - name: Find Android SDK
         run: |
-          yes | sdkmanager --licenses
-          sdkmanager "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME"
 
-      - name: Find and Extract ZIP
-        run: |
-          mkdir -p extracted decoded output
-
-          ZIP_FILE=$(find . -maxdepth 1 -type f \
-            -iname '*.zip' | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: ZIP file not found!"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "Android SDK not found"
             exit 1
           fi
 
-          echo "Extracting: $ZIP_FILE"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      - name: Install Build Tools
+        run: |
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" --install "build-tools;35.0.0"
+
+          echo "$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Extract ZIP
+        run: |
+          mkdir -p extracted output
+
+          ZIP_FILE=$(find . -maxdepth 1 \
+            -type f -iname '*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP not found"
+            exit 1
+          fi
+
           unzip -o "$ZIP_FILE" -d extracted
 
-      - name: Find Original APK
+      - name: Find APK
         run: |
           APK=$(find extracted -type f \
             -iname '*.apk' | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "ERROR: APK not found inside ZIP!"
+            echo "APK not found"
             exit 1
           fi
 
-          echo "Found APK: $APK"
           echo "APK_PATH=$APK" >> "$GITHUB_ENV"
 
       - name: Install APKTool
@@ -75,8 +94,7 @@ jobs:
       - name: Rebuild APK
         run: |
           java -jar apktool.jar b \
-            decoded \
-            -o output/DeepTest-unsigned.apk
+            decoded -o output/DeepTest-unsigned.apk
 
       - name: Generate Signing Key
         run: |
@@ -92,14 +110,13 @@ jobs:
 
       - name: Align APK
         run: |
-          $ANDROID_HOME/build-tools/35.0.0/zipalign \
-            -f -v 4 \
+          zipalign -f -v 4 \
             output/DeepTest-unsigned.apk \
             output/DeepTest-aligned.apk
 
       - name: Sign APK
         run: |
-          $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
+          apksigner sign \
             --ks output/build-key.jks \
             --ks-key-alias buildkey \
             --ks-pass pass:android123 \
@@ -109,25 +126,14 @@ jobs:
             --out output/DeepTest-signed.apk \
             output/DeepTest-aligned.apk
 
-      - name: Verify APK Signature
+      - name: Verify Signature
         run: |
-          $ANDROID_HOME/build-tools/35.0.0/apksigner \
-            verify --verbose --print-certs \
+          apksigner verify --verbose \
             output/DeepTest-signed.apk
 
-      - name: Upload Final APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: DeepTest-signed-APK
           path: output/DeepTest-signed.apk
           if-no-files-found: error
-
-      - name: Upload Build Files
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: DeepTest-Build-Logs
-          path: |
-            output/
-            decoded/apktool.yml
-          if-no-files-found: warn
