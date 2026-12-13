@@ -1,4 +1,5 @@
-name: Extract and Build APK
+
+name: Extract Rebuild and Sign DeepTest APK
 
 on:
   workflow_dispatch:
@@ -21,10 +22,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Extract ZIP
+      - name: Extract Uploaded ZIP
         run: |
-          mkdir -p extracted
-          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+          mkdir -p extracted output
+
+          ZIP_FILE=$(find . -maxdepth 1 -type f -name '*.zip' | head -n 1)
 
           if [ -z "$ZIP_FILE" ]; then
             echo "ZIP file not found!"
@@ -32,30 +34,55 @@ jobs:
           fi
 
           unzip -o "$ZIP_FILE" -d extracted
-          find extracted -type f
 
-      - name: Install APKTool
+      - name: Find Original APK
         run: |
-          curl -L -o apktool.jar \
-            https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.11.1.jar
-
-      - name: Find and Decode APK
-        run: |
-          APK=$(find extracted -type f -name '*.apk' | head -n 1)
+          APK=$(find extracted -type f -name 'DeepTest_realme_5i.apk' | head -n 1)
 
           if [ -z "$APK" ]; then
-            echo "APK not found!"
+            echo "DeepTest APK not found!"
             exit 1
           fi
 
-          java -jar apktool.jar d -f "$APK" -o decoded
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
 
-      - name: Build APK
+      - name: Install APKTool
         run: |
-          java -jar apktool.jar b decoded -o rebuilt.apk
+          curl -fL -o apktool.jar \
+            https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.11.1.jar
 
-      - name: Upload Build
+      - name: Decode APK
+        run: |
+          java -jar apktool.jar d -f "$APK_PATH" -o decoded
+
+      - name: Rebuild APK
+        run: |
+          java -jar apktool.jar b decoded -o output/DeepTest-unsigned.apk
+
+      - name: Sign APK
+        run: |
+          keytool -genkeypair \
+            -keystore output/build-key.jks \
+            -storepass android123 \
+            -keypass android123 \
+            -alias buildkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=DeepTest Build, O=Local, C=BD"
+
+          jarsigner \
+            -keystore output/build-key.jks \
+            -storepass android123 \
+            -keypass android123 \
+            -sigalg SHA256withRSA \
+            -digestalg SHA-256 \
+            -signedjar output/DeepTest-signed.apk \
+            output/DeepTest-unsigned.apk buildkey
+
+          jarsigner -verify output/DeepTest-signed.apk
+
+      - name: Upload Final APK
         uses: actions/upload-artifact@v4
         with:
-          name: Rebuilt-APK
-          path: rebuilt.apk
+          name: DeepTest-signed-APK
+          path: output/DeepTest-signed.apk
+          if-no-files-found: error
