@@ -1,0 +1,61 @@
+name: Extract and Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Extract ZIP
+        run: |
+          mkdir -p extracted
+          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP file not found!"
+            exit 1
+          fi
+
+          unzip -o "$ZIP_FILE" -d extracted
+          find extracted -type f
+
+      - name: Install APKTool
+        run: |
+          curl -L -o apktool.jar \
+            https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.11.1.jar
+
+      - name: Find and Decode APK
+        run: |
+          APK=$(find extracted -type f -name '*.apk' | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "APK not found!"
+            exit 1
+          fi
+
+          java -jar apktool.jar d -f "$APK" -o decoded
+
+      - name: Build APK
+        run: |
+          java -jar apktool.jar b decoded -o rebuilt.apk
+
+      - name: Upload Build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rebuilt-APK
+          path: rebuilt.apk
