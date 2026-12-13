@@ -1,25 +1,105 @@
+
+name: DeepTest Full Rebuild and Sign
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '*.zip'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install Android Build Tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y zipalign apksigner
+          yes | sdkmanager --licenses
+          sdkmanager "build-tools;35.0.0"
 
-      - name: Align APK
+      - name: Find and Extract ZIP
         run: |
-          zipalign -f -v 4 \
-            output/DeepTest-unsigned.apk \
-            output/DeepTest-aligned.apk
+          mkdir -p extracted decoded output
 
-      - name: Sign APK
+          ZIP_FILE=$(find . -maxdepth 1 -type f \
+            -iname '*.zip' | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: ZIP file not found!"
+            exit 1
+          fi
+
+          echo "Extracting: $ZIP_FILE"
+          unzip -o "$ZIP_FILE" -d extracted
+
+      - name: Find Original APK
+        run: |
+          APK=$(find extracted -type f \
+            -iname '*.apk' | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not found inside ZIP!"
+            exit 1
+          fi
+
+          echo "Found APK: $APK"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+
+      - name: Install APKTool
+        run: |
+          curl -fL \
+            https://bitbucket.org/iBotPeaches/apktool/downloads/apktool_2.11.1.jar \
+            -o apktool.jar
+
+      - name: Decode APK
+        run: |
+          java -jar apktool.jar d -f \
+            "$APK_PATH" -o decoded
+
+      - name: Rebuild APK
+        run: |
+          java -jar apktool.jar b \
+            decoded \
+            -o output/DeepTest-unsigned.apk
+
+      - name: Generate Signing Key
         run: |
           keytool -genkeypair \
             -keystore output/build-key.jks \
             -storepass android123 \
             -keypass android123 \
             -alias buildkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
             -dname "CN=DeepTest Build, O=Local, C=BD"
 
-          apksigner sign \
+      - name: Align APK
+        run: |
+          $ANDROID_HOME/build-tools/35.0.0/zipalign \
+            -f -v 4 \
+            output/DeepTest-unsigned.apk \
+            output/DeepTest-aligned.apk
+
+      - name: Sign APK
+        run: |
+          $ANDROID_HOME/build-tools/35.0.0/apksigner sign \
             --ks output/build-key.jks \
             --ks-key-alias buildkey \
             --ks-pass pass:android123 \
@@ -29,4 +109,25 @@
             --out output/DeepTest-signed.apk \
             output/DeepTest-aligned.apk
 
-          apksigner verify --verbose output/DeepTest-signed.apk
+      - name: Verify APK Signature
+        run: |
+          $ANDROID_HOME/build-tools/35.0.0/apksigner \
+            verify --verbose --print-certs \
+            output/DeepTest-signed.apk
+
+      - name: Upload Final APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepTest-signed-APK
+          path: output/DeepTest-signed.apk
+          if-no-files-found: error
+
+      - name: Upload Build Files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepTest-Build-Logs
+          path: |
+            output/
+            decoded/apktool.yml
+          if-no-files-found: warn
